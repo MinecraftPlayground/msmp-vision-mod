@@ -1,10 +1,10 @@
 {
-  "description": "A red mushroom in a dark forest on the edge to a pale garden.",
+  "description": "Some sugar canes on the wall.",
   "commands": ["time set 1000"],
   "request": {
     "dimension": "minecraft:overworld",
-    "position": [933.5, 123.62, 997.5],
-    "rotation": [75.0, 26.0],
+    "position": [-1147.5, 65.62, 187.5],
+    "rotation": [-158.0, 17.0],
     "fov": 110.0,
     "render_distance": 12,
     "ssaa": 1,
