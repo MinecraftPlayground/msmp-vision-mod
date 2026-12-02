@@ -135,6 +135,41 @@ public final class EnvironmentLog {
         return fallback;
     }
 
+    /**
+     * Brightness factor of the fog colour near the bottom of the world, like {@code FogRenderer.computeFogColor}:
+     * {@code darkness = clamp((range + minY - cameraY) / range, 0, 1)} and the colour is multiplied by
+     * {@code (1 - darkness)^2}. The range is {@code voidDarknessOnsetRange} of the level (32 if it cannot be read).
+     *
+     * @param level The level.
+     * @param position The camera position.
+     * @return The factor, 1 above {@code minY + range}.
+     */
+    public static float fogBrightness(ServerLevel level, Vec3 position) {
+        float range = 32f;
+        try {
+            Object data = level.getLevelData();
+            Object value = data.getClass().getMethod("voidDarknessOnsetRange").invoke(data);
+            if (value instanceof Number number && number.floatValue() > 0f) {
+                range = number.floatValue();
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // use the default
+        }
+        float darkness = Math.max(0f, Math.min(1f, (range + level.getMinY() - (float) position.y) / range));
+        return (1f - darkness) * (1f - darkness);
+    }
+
+    /**
+     * Multiplies the channels of a colour.
+     *
+     * @param rgb The colour as {@code 0xRRGGBB}.
+     * @param factor The factor, 0..1.
+     * @return The scaled colour.
+     */
+    public static int scale(int rgb, float factor) {
+        return ((int) (((rgb >> 16) & 0xFF) * factor) << 16) | ((int) (((rgb >> 8) & 0xFF) * factor) << 8) | (int) ((rgb & 0xFF) * factor);
+    }
+
     private static String biome(ServerLevel level, Vec3 position) {
         try {
             Object holder = level.getBiome(net.minecraft.core.BlockPos.containing(position));

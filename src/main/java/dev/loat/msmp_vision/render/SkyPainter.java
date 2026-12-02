@@ -117,7 +117,7 @@ public final class SkyPainter {
                             float et = dir.dot(tangent) / -d;
                             float ez = dir.z / -d;
                             if (Math.abs(et) < MOON_QUAD_HALF && Math.abs(ez) < MOON_QUAD_HALF) {
-                                int texel = moonTexture.sample(1f - (ez / MOON_QUAD_HALF + 1f) * 0.5f, (1f - et / MOON_QUAD_HALF) * 0.5f);
+                                int texel = moonTexture.sample(1f - (ez / MOON_QUAD_HALF + 1f) * 0.5f, (1f + et / MOON_QUAD_HALF) * 0.5f);
                                 r += (texel >> 16) & 0xFF;
                                 g += (texel >> 8) & 0xFF;
                                 b += texel & 0xFF;

@@ -27,10 +27,10 @@ public class RenderConfig {
     public boolean smoothLighting = true;
 
     @Annotation.Comment("""
-        Factor on block light. Minecraft uses 1.5 plus a small flicker (the BlockFactor of its lightmap shader).
+        Factor on block light. Minecraft uses 1.4 plus a small flicker (the blockFactor of its lightmap).
     """)
     @Annotation.Key("block-light-factor")
-    public double blockLightFactor = 1.5;
+    public double blockLightFactor = 1.4;
 
     @Annotation.Comment("""
         How the brightness option bends the light colour. true: per colour channel (matches client screenshots best so far),

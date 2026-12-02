@@ -100,7 +100,7 @@ public final class SceneRenderer {
         long skyDone = System.nanoTime();
 
         float fogEnd = settings.renderDistanceBlocks();
-        Fog fog = Fog.of((float) (fogEnd * config.render.fogStartFactor), fogEnd, world.environment().fogColor(),
+        Fog fog = Fog.of(fogEnd - Math.max(4f, Math.min(64f, fogEnd / 10f)), fogEnd, world.environment().fogColor(),
             camera.tanHalfFov(), camera.aspect(), width, height);
         if (config.render.environmentalFog) {
             fog = fog.withEnvironment(world.environment().environmentFogStart(), world.environment().environmentFogEnd(),
@@ -110,7 +110,7 @@ public final class SceneRenderer {
         }
         TriangleBuffer clouds = this.cloudTriangles(world.environment(), camera, settings, config, width, height, cull);
         // The clouds fade out with the distance (alpha from the cloud colour at the camera to 0 at the cloud fog end).
-        Fog cloudFog = Fog.of(0f, world.environment().cloudFogEnd(), world.environment().fogColor(),
+        Fog cloudFog = Fog.of(0f, Math.min((float) config.clouds.distance, world.environment().cloudFogEnd()), world.environment().fogColor(),
             camera.tanHalfFov(), camera.aspect(), width, height).asAlpha();
         new TileRasterizer(this.executor, config.render.tileSize, timeout, settings.mipmapLevels())
             .rasterize(TriangleBuffer.merge(opaque), TriangleBuffer.merge(translucent), clouds, framebuffer, this.texturesById(), fog, cloudFog);

@@ -3,6 +3,7 @@ package dev.loat.msmp_vision.world;
 import dev.loat.msmp_vision.config.files.chunks.ChunksConfig;
 import dev.loat.msmp_vision.logging.Logger;
 import dev.loat.msmp_vision.render.Camera;
+import dev.loat.msmp_vision.render.FogColors;
 import dev.loat.msmp_vision.render.RenderSettings;
 import dev.loat.msmp_vision.render.SkyColors;
 import net.minecraft.core.SectionPos;
@@ -81,13 +82,19 @@ public final class SnapshotSession {
         this.keeper = keeper;
 
         Vec3 position = new Vec3(settings.position().get(0), settings.position().get(1), settings.position().get(2));
+        double sunAngleRadians = level.environmentAttributes().getValue(EnvironmentAttributes.SUN_ANGLE, position) * Mth.DEG_TO_RAD;
         this.environment = new EnvironmentSnapshot(
             level.environmentAttributes().getValue(EnvironmentAttributes.SUN_ANGLE, position) * Mth.DEG_TO_RAD,
             level.environmentAttributes().getValue(EnvironmentAttributes.SKY_LIGHT_FACTOR, position),
-            SkyColors.horizon(
+            EnvironmentLog.scale(FogColors.base(
                 toRgb(level.environmentAttributes().getValue(EnvironmentAttributes.FOG_COLOR, position), FALLBACK_FOG),
-                toRgb(level.environmentAttributes().getValue(EnvironmentAttributes.SKY_COLOR, position), FALLBACK_SKY)
-            ),
+                toRgb(level.environmentAttributes().getValue(EnvironmentAttributes.SKY_COLOR, position), FALLBACK_SKY),
+                sunAngleRadians,
+                EnvironmentLog.argb(level, "SUNRISE_SUNSET_COLOR", position, 0),
+                camera.forward().x(),
+                settings.renderDistance(),
+                EnvironmentLog.number(level, "SKY_FOG_END_DISTANCE", position, 512f)
+            ), EnvironmentLog.fogBrightness(level, position)),
             SkyColors.zenith(toRgb(level.environmentAttributes().getValue(EnvironmentAttributes.SKY_COLOR, position), FALLBACK_SKY)),
             level.dimensionType().hasSkyLight(),
             level.getGameTime(),

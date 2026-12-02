@@ -83,7 +83,7 @@ public final class VertexLighting {
      * @param gamma Brightness option like in Minecraft's video settings: 0 = Moody, 0.5 = default, 1 = Bright.
      */
     public VertexLighting(Samples samples, float skyLightFactor, float gamma) {
-        this(samples, skyLightFactor, gamma, 1.5f);
+        this(samples, skyLightFactor, gamma, 1.4f);
     }
 
     /**
@@ -92,7 +92,7 @@ public final class VertexLighting {
      * @param samples The world.
      * @param skyLightFactor Sky light multiplier, 0 (night) to 1 (day).
      * @param gamma Brightness option like in Minecraft's video settings: 0 = Moody, 0.5 = default, 1 = Bright.
-     * @param blockFactor Factor on block light, vanilla uses 1.5 (plus a small flicker).
+     * @param blockFactor Factor on block light, vanilla uses 1.4 (plus a small flicker).
      */
     public VertexLighting(Samples samples, float skyLightFactor, float gamma, float blockFactor) {
         this.samples = samples;
@@ -166,6 +166,17 @@ public final class VertexLighting {
             float blockU = opaqueU ? centerBlock : this.samples.block(this.sideU[0], this.sideU[1], this.sideU[2]);
             float blockV = opaqueV ? centerBlock : this.samples.block(this.sideV[0], this.sideV[1], this.sideV[2]);
 
+            // Minecraft averages the four samples of a vertex, but a sample without any light (block and sky 0) is
+            // replaced by the light in front of the face.
+            if (skyU == 0f && blockU == 0f) {
+                skyU = centerSky;
+                blockU = centerBlock;
+            }
+            if (skyV == 0f && blockV == 0f) {
+                skyV = centerSky;
+                blockV = centerBlock;
+            }
+
             float shadeC;
             float skyC;
             float blockC;
@@ -178,6 +189,11 @@ public final class VertexLighting {
                 shadeC = this.shade(this.corner);
                 skyC = opaqueC ? centerSky : this.samples.sky(this.corner[0], this.corner[1], this.corner[2]);
                 blockC = opaqueC ? centerBlock : this.samples.block(this.corner[0], this.corner[1], this.corner[2]);
+            }
+
+            if (skyC == 0f && blockC == 0f) {
+                skyC = centerSky;
+                blockC = centerBlock;
             }
 
             float shade = (centerShade + shadeU + shadeV + shadeC) * 0.25f;
