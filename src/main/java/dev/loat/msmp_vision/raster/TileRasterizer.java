@@ -18,9 +18,19 @@ public final class TileRasterizer {
     private static final int T = TriangleBuffer.TRIANGLE;
     private static final int V = TriangleBuffer.VERTEX;
 
+    /** Opaque-pass pixels with less alpha are discarded, like the cutout shader of Minecraft (alpha below 0.1). */
+    private static final int CUTOUT_ALPHA = 26;
+
+    /**
+     * Fragments that are not farther than this share of the stored depth pass, so a quad that lies exactly in the plane
+     * of another one (the overlay of a grass block side) is drawn over it, like with the client's less-or-equal depth test.
+     */
+    private static final float DEPTH_TOLERANCE = 0.99999f;
+
     private final RenderExecutor executor;
     private final int tileSize;
     private final long timeoutSeconds;
+    private final int mipmapLevels;
 
     /**
      * Creates a rasterizer.
@@ -28,8 +38,10 @@ public final class TileRasterizer {
      * @param executor Worker pool.
      * @param tileSize Tile edge length in pixels.
      * @param timeoutSeconds Maximum time for the whole raster pass.
+     * @param mipmapLevels Highest mipmap level that may be sampled, 0 turns mipmapping off.
      */
-    public TileRasterizer(RenderExecutor executor, int tileSize, long timeoutSeconds) {
+    public TileRasterizer(RenderExecutor executor, int tileSize, long timeoutSeconds, int mipmapLevels) {
+        this.mipmapLevels = Math.max(0, mipmapLevels);
         this.executor = executor;
         this.tileSize = Math.max(8, tileSize);
         this.timeoutSeconds = timeoutSeconds;
@@ -45,17 +57,39 @@ public final class TileRasterizer {
      * @param fog Distance fog.
      */
     public void rasterize(TriangleBuffer opaque, TriangleBuffer translucent, Framebuffer target, TextureData[] textures, Fog fog) {
+        this.rasterize(opaque, translucent, new TriangleBuffer(), target, textures, fog, fog);
+    }
+
+    /**
+     * Rasterizes all three layers into the framebuffer. The clouds are drawn last, with their own fog, because they
+     * are much farther away than the terrain.
+     *
+     * @param opaque Opaque triangles (any order).
+     * @param translucent Translucent triangles (sorted internally).
+     * @param clouds Cloud triangles (sorted internally).
+     * @param target The framebuffer, may already contain a sky.
+     * @param textures Textures indexed by texture id.
+     * @param fog Distance fog of the terrain.
+     * @param cloudFog Distance fog of the clouds.
+     */
+    public void rasterize(TriangleBuffer opaque, TriangleBuffer translucent, TriangleBuffer clouds, Framebuffer target,
+                          TextureData[] textures, Fog fog, Fog cloudFog) {
         int tilesX = (target.width() + this.tileSize - 1) / this.tileSize;
         int tilesY = (target.height() + this.tileSize - 1) / this.tileSize;
 
         IntArrayList[] opaqueBins = this.bin(opaque, null, tilesX, tilesY);
         IntArrayList[] translucentBins = this.bin(translucent, this.sortBackToFront(translucent), tilesX, tilesY);
+        IntArrayList[] cloudBins = this.bin(clouds, this.sortBackToFront(clouds), tilesX, tilesY);
+
+        // Like Minecraft, the clouds first write depth only and are then drawn where they are nearest, so overlapping
+        // faces of a cloud do not blend twice.
+        float[] cloudDepth = clouds.count() > 0 ? new float[target.width() * target.height()] : null;
 
         List<CompletableFuture<Void>> jobs = new ArrayList<>(tilesX * tilesY);
         for (int ty = 0; ty < tilesY; ty++) {
             for (int tx = 0; tx < tilesX; tx++) {
                 int bin = ty * tilesX + tx;
-                if (opaqueBins[bin] == null && translucentBins[bin] == null) {
+                if (opaqueBins[bin] == null && translucentBins[bin] == null && cloudBins[bin] == null) {
                     continue;
                 }
                 int x0 = tx * this.tileSize;
@@ -63,8 +97,10 @@ public final class TileRasterizer {
                 int x1 = Math.min(target.width(), x0 + this.tileSize);
                 int y1 = Math.min(target.height(), y0 + this.tileSize);
                 jobs.add(CompletableFuture.runAsync(() -> {
-                    this.drawBin(opaque, opaqueBins[bin], false, x0, y0, x1, y1, target, textures, fog);
-                    this.drawBin(translucent, translucentBins[bin], true, x0, y0, x1, y1, target, textures, fog);
+                    this.drawBin(opaque, opaqueBins[bin], false, x0, y0, x1, y1, target, textures, fog, null, false);
+                    this.drawBin(translucent, translucentBins[bin], true, x0, y0, x1, y1, target, textures, fog, null, false);
+                    this.drawBin(clouds, cloudBins[bin], true, x0, y0, x1, y1, target, textures, cloudFog, cloudDepth, true);
+                    this.drawBin(clouds, cloudBins[bin], true, x0, y0, x1, y1, target, textures, cloudFog, cloudDepth, false);
                 }, this.executor.executor()));
             }
         }
@@ -115,7 +151,7 @@ public final class TileRasterizer {
     }
 
     private void drawBin(TriangleBuffer buffer, IntArrayList bin, boolean translucentPass, int x0, int y0, int x1, int y1,
-                         Framebuffer target, TextureData[] textures, Fog fog) {
+                         Framebuffer target, TextureData[] textures, Fog fog, float[] prepass, boolean depthOnly) {
         if (bin == null) {
             return;
         }
@@ -123,13 +159,13 @@ public final class TileRasterizer {
             int i = bin.getInt(n);
             TextureData texture = textures[buffer.texture(i)];
             if (texture != null) {
-                this.drawTriangle(buffer.data(), i * T, texture, translucentPass, x0, y0, x1, y1, target, fog);
+                this.drawTriangle(buffer.data(), i * T, texture, translucentPass, x0, y0, x1, y1, target, fog, prepass, depthOnly);
             }
         }
     }
 
     private void drawTriangle(float[] d, int o, TextureData texture, boolean translucentPass, int x0, int y0, int x1, int y1,
-                              Framebuffer target, Fog fog) {
+                              Framebuffer target, Fog fog, float[] prepass, boolean depthOnly) {
         float ax = d[o], ay = d[o + 1], aw = d[o + 2], au = d[o + 3], av = d[o + 4], ar = d[o + 5], ag = d[o + 6], ab = d[o + 7];
         float bx = d[o + V], by = d[o + V + 1], bw = d[o + V + 2], bu = d[o + V + 3], bv = d[o + V + 4], br = d[o + V + 5], bg = d[o + V + 6], bb = d[o + V + 7];
         float cx = d[o + 2 * V], cy = d[o + 2 * V + 1], cw = d[o + 2 * V + 2], cu = d[o + 2 * V + 3], cv = d[o + 2 * V + 4], cr = d[o + 2 * V + 5], cg = d[o + 2 * V + 6], cb = d[o + 2 * V + 7];
@@ -156,6 +192,20 @@ public final class TileRasterizer {
         double e1dx = -(ay - cy), e1dy = ax - cx;
         double e2dx = -(by - ay), e2dy = bx - ax;
 
+        // Screen-space derivatives of u/w, v/w and 1/w are constant per triangle; from them the texture coordinate
+        // derivatives (and so the mipmap level) follow per pixel.
+        boolean mip = this.mipmapLevels > 0 && texture.levels() > 1;
+        float dUdx = 0, dUdy = 0, dVdx = 0, dVdy = 0, dWdx = 0, dWdy = 0;
+        if (mip) {
+            dUdx = (float) ((e0dx * au + e1dx * bu + e2dx * cu) * inv);
+            dUdy = (float) ((e0dy * au + e1dy * bu + e2dy * cu) * inv);
+            dVdx = (float) ((e0dx * av + e1dx * bv + e2dx * cv) * inv);
+            dVdy = (float) ((e0dy * av + e1dy * bv + e2dy * cv) * inv);
+            dWdx = (float) ((e0dx * aw + e1dx * bw + e2dx * cw) * inv);
+            dWdy = (float) ((e0dy * aw + e1dy * bw + e2dy * cw) * inv);
+        }
+        int cutout = translucentPass ? 1 : CUTOUT_ALPHA;
+
         int[] color = target.color();
         float[] depth = target.depth();
         int width = target.width();
@@ -172,24 +222,60 @@ public final class TileRasterizer {
                 }
                 int idx = y * width + x;
                 float invW = (float) (w0 * aw + w1 * bw + w2 * cw);
-                if (invW <= depth[idx]) {
+                if (invW < depth[idx] * DEPTH_TOLERANCE) {
                     continue;
+                }
+                if (prepass != null) {
+                    if (depthOnly) {
+                        if (invW > prepass[idx]) {
+                            prepass[idx] = invW;
+                        }
+                        continue;
+                    }
+                    if (invW < prepass[idx] * 0.9999f) {
+                        continue;
+                    }
+                    // Only the nearest fragment is drawn, and only once (shared edges of two triangles would blend twice).
+                    prepass[idx] = Float.POSITIVE_INFINITY;
                 }
                 float w = 1f / invW;
                 float u = (float) (w0 * au + w1 * bu + w2 * cu) * w;
                 float v = (float) (w0 * av + w1 * bv + w2 * cv) * w;
-                int texel = texture.sample(u, v);
+                int texel;
+                if (mip) {
+                    float dudx = (dUdx - u * dWdx) * w;
+                    float dvdx = (dVdx - v * dWdx) * w;
+                    float dudy = (dUdy - u * dWdy) * w;
+                    float dvdy = (dVdy - v * dWdy) * w;
+                    float lod = MipLod.lod(dudx, dvdx, dudy, dvdy, texture.width(), texture.height());
+                    texel = texture.sample(u, v, lod, this.mipmapLevels);
+                } else {
+                    texel = texture.sample(u, v);
+                }
                 int alpha = texel >>> 24;
-                if (alpha == 0) {
+                if (alpha < cutout) {
                     continue;
                 }
                 float lr = (float) (w0 * ar + w1 * br + w2 * cr) * w;
                 float lg = (float) (w0 * ag + w1 * bg + w2 * cg) * w;
                 float lb = (float) (w0 * ab + w1 * bb + w2 * cb) * w;
                 float f = fog.factor(x, y, w);
-                int r = Math.min(255, (int) (((texel >> 16) & 0xFF) * lr * f + fog.r() * (1f - f)));
-                int g = Math.min(255, (int) (((texel >> 8) & 0xFF) * lg * f + fog.g() * (1f - f)));
-                int b = Math.min(255, (int) ((texel & 0xFF) * lb * f + fog.b() * (1f - f)));
+                int r;
+                int g;
+                int b;
+                if (fog.alphaFade()) {
+                    r = Math.min(255, (int) (((texel >> 16) & 0xFF) * lr));
+                    g = Math.min(255, (int) (((texel >> 8) & 0xFF) * lg));
+                    b = Math.min(255, (int) ((texel & 0xFF) * lb));
+                    alpha = (int) (alpha * f);
+                    if (alpha <= 0) {
+                        continue;
+                    }
+                } else {
+                    r = Math.min(255, (int) (((texel >> 16) & 0xFF) * lr * f + fog.r() * (1f - f)));
+                    g = Math.min(255, (int) (((texel >> 8) & 0xFF) * lg * f + fog.g() * (1f - f)));
+                    b = Math.min(255, (int) ((texel & 0xFF) * lb * f + fog.b() * (1f - f)));
+                }
 
                 if (!translucentPass || alpha == 255) {
                     color[idx] = 0xFF000000 | (r << 16) | (g << 8) | b;

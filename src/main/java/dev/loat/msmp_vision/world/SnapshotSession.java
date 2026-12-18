@@ -3,12 +3,15 @@ package dev.loat.msmp_vision.world;
 import dev.loat.msmp_vision.config.files.chunks.ChunksConfig;
 import dev.loat.msmp_vision.logging.Logger;
 import dev.loat.msmp_vision.render.Camera;
+import dev.loat.msmp_vision.render.FogColors;
 import dev.loat.msmp_vision.render.RenderSettings;
+import dev.loat.msmp_vision.render.SkyColors;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.attribute.EnvironmentAttributes;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.DataLayer;
@@ -47,6 +50,7 @@ public final class SnapshotSession {
     private final Camera camera;
     private final RenderSettings settings;
     private final ChunksConfig chunks;
+    private final ChunkKeeper keeper;
     private final WorldSnapshot snapshot;
     private final EnvironmentSnapshot environment;
     private final List<Column> columns;
@@ -68,22 +72,44 @@ public final class SnapshotSession {
      * @param camera The camera used for frustum culling.
      * @param settings The render settings.
      * @param chunks The chunk loading configuration.
+     * @param keeper Keeps the captured chunks loaded for a while, or {@code null}.
      */
-    public SnapshotSession(ServerLevel level, Camera camera, RenderSettings settings, ChunksConfig chunks) {
+    public SnapshotSession(ServerLevel level, Camera camera, RenderSettings settings, ChunksConfig chunks, ChunkKeeper keeper) {
         this.level = level;
         this.camera = camera;
         this.settings = settings;
         this.chunks = chunks;
+        this.keeper = keeper;
 
         Vec3 position = new Vec3(settings.position().get(0), settings.position().get(1), settings.position().get(2));
+        double sunAngleRadians = level.environmentAttributes().getValue(EnvironmentAttributes.SUN_ANGLE, position) * Mth.DEG_TO_RAD;
         this.environment = new EnvironmentSnapshot(
             level.environmentAttributes().getValue(EnvironmentAttributes.SUN_ANGLE, position) * Mth.DEG_TO_RAD,
             level.environmentAttributes().getValue(EnvironmentAttributes.SKY_LIGHT_FACTOR, position),
-            toRgb(level.environmentAttributes().getValue(EnvironmentAttributes.FOG_COLOR, position), FALLBACK_FOG),
-            toRgb(level.environmentAttributes().getValue(EnvironmentAttributes.SKY_COLOR, position), FALLBACK_SKY),
-            level.dimensionType().hasSkyLight()
+            EnvironmentLog.scale(FogColors.base(
+                toRgb(level.environmentAttributes().getValue(EnvironmentAttributes.FOG_COLOR, position), FALLBACK_FOG),
+                toRgb(level.environmentAttributes().getValue(EnvironmentAttributes.SKY_COLOR, position), FALLBACK_SKY),
+                sunAngleRadians,
+                EnvironmentLog.argb(level, "SUNRISE_SUNSET_COLOR", position, 0),
+                camera.forward().x(),
+                settings.renderDistance(),
+                EnvironmentLog.number(level, "SKY_FOG_END_DISTANCE", position, 512f)
+            ), EnvironmentLog.fogBrightness(level, position)),
+            SkyColors.zenith(toRgb(level.environmentAttributes().getValue(EnvironmentAttributes.SKY_COLOR, position), FALLBACK_SKY)),
+            level.dimensionType().hasSkyLight(),
+            level.getGameTime(),
+            level.dimension() == Level.OVERWORLD,
+            MoonPhases.resolve(level, position),
+            EnvironmentLog.color(level, "BLOCK_LIGHT_TINT", position, 0xFFD88C),
+            EnvironmentLog.color(level, "SKY_LIGHT_COLOR", position, 0xFFFFFF),
+            EnvironmentLog.color(level, "AMBIENT_LIGHT_COLOR", position, 0x0A0A0A),
+            EnvironmentLog.number(level, "FOG_START_DISTANCE", position, 0f),
+            EnvironmentLog.number(level, "FOG_END_DISTANCE", position, 1024f),
+            EnvironmentLog.argb(level, "CLOUD_COLOR", position, 0xCCFFFFFF),
+            EnvironmentLog.number(level, "CLOUD_FOG_END_DISTANCE", position, 2048f)
         );
         this.snapshot = new WorldSnapshot(this.environment);
+        Logger.info("Environment at the camera: " + EnvironmentLog.describe(level, position));
         this.radius = settings.renderDistanceBlocks() + 16;
         this.minSectionY = level.getMinSectionY();
         this.loadLimitNanos = TimeUnit.SECONDS.toNanos(Math.max(0, chunks.loadTimeoutSeconds));
@@ -129,6 +155,9 @@ public final class SnapshotSession {
             }
             if (chunk != null) {
                 this.copyColumn(chunk, column, light);
+                if (this.keeper != null) {
+                    this.keeper.keep(this.level, column.x(), column.z(), this.chunks.keepLoadedSeconds);
+                }
             }
         }
         this.workNanos += System.nanoTime() - stepStart;

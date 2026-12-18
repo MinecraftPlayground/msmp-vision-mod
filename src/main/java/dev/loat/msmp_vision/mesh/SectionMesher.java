@@ -3,17 +3,20 @@ package dev.loat.msmp_vision.mesh;
 import dev.loat.msmp_vision.assets.TextureData;
 import dev.loat.msmp_vision.assets.TextureStore;
 import dev.loat.msmp_vision.model.BakedQuad;
+import dev.loat.msmp_vision.model.BlockRandom;
 import dev.loat.msmp_vision.model.BlockModelBaker;
 import dev.loat.msmp_vision.model.FaceGeometry;
 import dev.loat.msmp_vision.render.Camera;
 import dev.loat.msmp_vision.world.EnvironmentSnapshot;
 import dev.loat.msmp_vision.world.SectionSnapshot;
 import dev.loat.msmp_vision.world.WorldSnapshot;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Builds the {@link SectionGeometry} of one section: block quads with smooth lighting and ambient occlusion
@@ -27,7 +30,6 @@ public final class SectionMesher {
 
     /** Directional shading per {@link Direction#ordinal()}: DOWN, UP, NORTH, SOUTH, WEST, EAST. */
     private static final float[] FACE_SHADE = {0.5f, 1.0f, 0.8f, 0.8f, 0.6f, 0.6f};
-    private static final float MIN_LIGHT = 0.04f;
     /**
      * Debug aid, enabled with the JVM flag {@code -Dmsmp_vision.debug.sections=true}: tints chunk columns in an
      * alternating red/blue checkerboard so that chunk borders and missing columns become visible in the screenshot.
@@ -48,7 +50,8 @@ public final class SectionMesher {
     private final float[] sideUv = new float[8];
     private final boolean smoothLighting;
     private final VertexLighting lighting;
-    private final float[] brightness = new float[4];
+    private final float[] brightness = new float[12];
+    private final float[] rgb = new float[3];
     private final int[] vertexColors = new int[4];
     private int debugTint = 0xFFFFFF;
 
@@ -62,8 +65,11 @@ public final class SectionMesher {
      * @param camera Camera providing the coordinate origin.
      * @param biomeBlend Biome blend radius.
      * @param smoothLighting Whether to blend light and darken corners (ambient occlusion) per vertex.
+     * @param brightness Brightness option like in Minecraft's video settings: 0 = Moody, 0.5 = default, 1 = Bright.
+     * @param blockLightFactor Factor on block light, see {@code render.block-light-factor}.
+     * @param perChannelGamma Whether the brightness option bends each colour channel on its own.
      */
-    public SectionMesher(WorldSnapshot world, BlockModelBaker baker, TextureStore textures, TintResolver tint, Camera camera, int biomeBlend, boolean smoothLighting) {
+    public SectionMesher(WorldSnapshot world, BlockModelBaker baker, TextureStore textures, TintResolver tint, Camera camera, int biomeBlend, boolean smoothLighting, float brightness, float blockLightFactor, boolean perChannelGamma) {
         this.world = world;
         this.environment = world.environment();
         this.baker = baker;
@@ -74,7 +80,9 @@ public final class SectionMesher {
         this.originZ = camera.originZ();
         this.blend = biomeBlend;
         this.smoothLighting = smoothLighting;
-        this.lighting = new VertexLighting(new WorldSamples(world), this.environment.skyLightFactor(), MIN_LIGHT);
+        this.lighting = new VertexLighting(new WorldSamples(world), this.environment.skyLightFactor(), brightness, blockLightFactor)
+            .colors(this.environment.blockLightTint(), this.environment.skyLightColor(), this.environment.ambientLightColor())
+            .perChannelGamma(perChannelGamma);
     }
 
     /**
@@ -128,7 +136,16 @@ public final class SectionMesher {
     }
 
     private void meshBlock(BlockState state, boolean solid, int x, int y, int z, QuadBuffer opaque, QuadBuffer translucent) {
-        for (BakedQuad quad : this.baker.bake(state)) {
+        float baseX = x - this.originX;
+        float baseY = y - this.originY;
+        float baseZ = z - this.originZ;
+        if (state.hasOffsetFunction()) {
+            Vec3 offset = state.getOffset(new BlockPos(x, y, z));
+            baseX += (float) offset.x();
+            baseY += (float) offset.y();
+            baseZ += (float) offset.z();
+        }
+        for (BakedQuad quad : this.baker.bake(state, BlockRandom.seed(x, y, z))) {
             Direction cull = quad.cullFace();
             if (cull != null && this.world.blockState(x + cull.getStepX(), y + cull.getStepY(), z + cull.getStepZ()).isSolidRender()) {
                 continue;
@@ -137,21 +154,21 @@ public final class SectionMesher {
             float shade = quad.shade() ? FACE_SHADE[face.ordinal()] : 1.0f;
             int tintRgb = multiply(quad.tintIndex() >= 0 ? this.tint.blockTint(this.world, state, x, y, z, this.blend) : 0xFFFFFF, this.debugTint);
             QuadBuffer target = quad.translucent() ? translucent : opaque;
-            float offsetX = x - this.originX;
-            float offsetY = y - this.originY;
-            float offsetZ = z - this.originZ;
+            float offsetX = baseX;
+            float offsetY = baseY;
+            float offsetZ = baseZ;
 
             int axis = face.getAxis().ordinal();
             int sign = face.getStepX() + face.getStepY() + face.getStepZ();
             if (this.smoothLighting && VertexLighting.isFullFace(quad.positions(), axis, sign)) {
                 int rotate = this.lighting.compute(x, y, z, axis, sign, quad.positions(), shade, this.brightness);
                 for (int i = 0; i < 4; i++) {
-                    this.vertexColors[i] = pack(this.brightness[i], tintRgb);
+                    this.vertexColors[i] = packRgb(this.brightness, i * 3, 1.0f, tintRgb);
                 }
                 target.add(quad.positions(), offsetX, offsetY, offsetZ, quad.uvs(), quad.texture(), this.vertexColors, rotate);
             } else {
-                float light = this.light(x, y, z, face, solid);
-                target.add(quad.positions(), offsetX, offsetY, offsetZ, quad.uvs(), quad.texture(), pack(shade * light, tintRgb));
+                this.light(x, y, z, face, solid, this.rgb);
+                target.add(quad.positions(), offsetX, offsetY, offsetZ, quad.uvs(), quad.texture(), packRgb(this.rgb, 0, shade, tintRgb));
             }
         }
     }
@@ -162,7 +179,10 @@ public final class SectionMesher {
         TextureData flow = this.textures.get(water ? "minecraft:block/water_flow" : "minecraft:block/lava_flow");
         QuadBuffer target = water ? translucent : opaque;
         int tintRgb = multiply(water ? this.tint.waterTint(this.world, x, y, z, this.blend) : 0xFFFFFF, this.debugTint);
-        float light = water ? this.light(x, y, z, Direction.UP, false) : 1.0f;
+        float[] light = {1.0f, 1.0f, 1.0f};
+        if (water) {
+            this.fluidLight(x, y, z, light);
+        }
 
         FluidState above = this.world.blockState(x, y + 1, z).getFluidState();
         boolean covered = !above.isEmpty() && above.getType().isSame(fluid.getType());
@@ -173,7 +193,7 @@ public final class SectionMesher {
 
         if (!covered) {
             FaceGeometry.fill(this.scratch, Direction.UP, 0, 0, 0, 1, height, 1);
-            target.add(this.scratch, rx, ry, rz, FLUID_UV_TOP, still.id(), pack(light * FACE_SHADE[Direction.UP.ordinal()], tintRgb));
+            target.add(this.scratch, rx, ry, rz, FLUID_UV_TOP, still.id(), packRgb(light, 0, FACE_SHADE[Direction.UP.ordinal()], tintRgb));
         }
         for (Direction side : Direction.Plane.HORIZONTAL) {
             BlockState neighbour = this.world.blockState(x + side.getStepX(), y, z + side.getStepZ());
@@ -187,20 +207,23 @@ public final class SectionMesher {
             this.sideUv[4] = 0.5f; this.sideUv[5] = 0.5f;
             this.sideUv[6] = 0.5f; this.sideUv[7] = v0;
             FaceGeometry.fill(this.scratch, side, 0, 0, 0, 1, height, 1);
-            float sideLight = water ? this.light(x + side.getStepX(), y, z + side.getStepZ(), side, false) : 1.0f;
-            target.add(this.scratch, rx, ry, rz, this.sideUv, flow.id(), pack(sideLight * FACE_SHADE[side.ordinal()], tintRgb));
+            target.add(this.scratch, rx, ry, rz, this.sideUv, flow.id(), packRgb(light, 0, FACE_SHADE[side.ordinal()], tintRgb));
         }
     }
 
     /** Light of a face: sampled at the neighbour for solid blocks, at the block itself otherwise. */
-    private float light(int x, int y, int z, Direction face, boolean solid) {
+    private void light(int x, int y, int z, Direction face, boolean solid, float[] out) {
         int lx = solid ? x + face.getStepX() : x;
         int ly = solid ? y + face.getStepY() : y;
         int lz = solid ? z + face.getStepZ() : z;
-        float sky = this.world.skyLight(lx, ly, lz) / 15.0f * this.environment.skyLightFactor();
-        float block = this.world.blockLight(lx, ly, lz) / 15.0f;
-        float level = Math.max(sky, block);
-        return Math.max(level / (4.0f - 3.0f * level), MIN_LIGHT);
+        this.lighting.color(this.world.skyLight(lx, ly, lz), this.world.blockLight(lx, ly, lz), out, 0);
+    }
+
+    /** Fluids use the brighter of their own light and the light of the block above, for every face. */
+    private void fluidLight(int x, int y, int z, float[] out) {
+        float sky = Math.max(this.world.skyLight(x, y, z), this.world.skyLight(x, y + 1, z));
+        float block = Math.max(this.world.blockLight(x, y, z), this.world.blockLight(x, y + 1, z));
+        this.lighting.color(sky, block, out, 0);
     }
 
     /** Adapts the captured world to the Minecraft-free {@link VertexLighting}; remembers the last looked-up block. */
@@ -253,6 +276,13 @@ public final class SectionMesher {
         int g = ((a >> 8) & 0xFF) * ((b >> 8) & 0xFF) / 255;
         int bl = (a & 0xFF) * (b & 0xFF) / 255;
         return (r << 16) | (g << 8) | bl;
+    }
+
+    private static int packRgb(float[] light, int offset, float shade, int tintRgb) {
+        int r = clamp(shade * light[offset] * ((tintRgb >> 16) & 0xFF));
+        int g = clamp(shade * light[offset + 1] * ((tintRgb >> 8) & 0xFF));
+        int b = clamp(shade * light[offset + 2] * (tintRgb & 0xFF));
+        return (r << 16) | (g << 8) | b;
     }
 
     private static int pack(float brightness, int tintRgb) {
