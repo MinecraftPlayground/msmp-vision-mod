@@ -253,7 +253,7 @@ public final class SnapshotSession {
     }
 
     private static int channel(float unit) {
-        return Mth.clamp((int) (unit * 255.0f + 0.5f), 0, 255);
+        return Math.clamp((int) (unit * 255.0f + 0.5f), 0, 255);
     }
 
     private static DataLayer copyLayer(LevelLightEngine engine, LightLayer layer, SectionPos pos) {

@@ -185,7 +185,7 @@ public final class SectionMesher {
         }
 
         FluidState above = this.world.blockState(x, y + 1, z).getFluidState();
-        boolean covered = !above.isEmpty() && above.getType().isSame(fluid.getType());
+        boolean covered = !above.isEmpty() && above.getType() == fluid.getType();
         float height = covered ? 1.0f : fluid.getOwnHeight();
         float rx = x - this.originX;
         float ry = y - this.originY;
@@ -198,7 +198,7 @@ public final class SectionMesher {
         for (Direction side : Direction.Plane.HORIZONTAL) {
             BlockState neighbour = this.world.blockState(x + side.getStepX(), y, z + side.getStepZ());
             FluidState neighbourFluid = neighbour.getFluidState();
-            if ((!neighbourFluid.isEmpty() && neighbourFluid.getType().isSame(fluid.getType())) || neighbour.isSolidRender()) {
+            if ((!neighbourFluid.isEmpty() && neighbourFluid.getType() == fluid.getType()) || neighbour.isSolidRender()) {
                 continue;
             }
             float v0 = (1.0f - height) * 0.5f;
