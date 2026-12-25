@@ -105,6 +105,70 @@ jobs:
             tests/visual/.server/.fabric
             tests/visual/.server/config/msmp/vision/client_assets
           key: visual-test-${{ runner.os }}-${{ hashFiles('gradle.properties') }}
+      
+      - name: 'Upload Images and Generate Summary'
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          SUMMARY="$GITHUB_STEP_SUMMARY"
+          RESULTS="tests/visual/results"
+
+          echo "# Visual Test Results" >> "$SUMMARY"
+          echo "" >> "$SUMMARY"
+
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "Image upload skipped: GH_UPLOAD_TOKEN is missing." >> "$SUMMARY"
+            exit 0
+          fi
+
+          if [[ ! -d "$RESULTS" ]]; then
+            echo "No results directory found." >> "$SUMMARY"
+            exit 0
+          fi
+
+          REPO_ID=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.id')
+
+          mapfile -d '' IMAGES < <(
+            find "$RESULTS" -type f \
+              \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \
+                 -o -iname '*.gif' -o -iname '*.webp' \) \
+              -print0 | sort -z
+          )
+
+          if [[ ${#IMAGES[@]} -eq 0 ]]; then
+            echo "No images found." >> "$SUMMARY"
+            exit 0
+          fi
+
+          for IMAGE in "${IMAGES[@]}"; do
+            FILENAME=$(basename "$IMAGE")
+            MIME=$(file --brief --mime-type "$IMAGE")
+
+            echo "Uploading $IMAGE ($MIME)..."
+
+            ENCODED_NAME=$(jq -rn --arg v "$FILENAME" '$v | @uri')
+            ENCODED_MIME=$(jq -rn --arg v "$MIME" '$v | @uri')
+
+            RESPONSE=$(curl -fsS \
+              -X POST \
+              "https://uploads.github.com/user-attachments/assets?name=${ENCODED_NAME}&content_type=${ENCODED_MIME}&repository_id=${REPO_ID}" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/json" \
+              -H "Content-Type: $MIME" \
+              --data-binary "@$IMAGE")
+
+            URL=$(echo "$RESPONSE" | jq -er '.url')
+
+            echo "Uploaded: $URL"
+
+            echo "## $FILENAME" >> "$SUMMARY"
+            echo "" >> "$SUMMARY"
+            echo "![${FILENAME}](${URL})" >> "$SUMMARY"
+            echo "" >> "$SUMMARY"
+          done
 
       - name: 'Upload Results'
         if: always()
