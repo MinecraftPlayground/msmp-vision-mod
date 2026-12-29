@@ -26,6 +26,26 @@ public class RenderConfig {
     @Annotation.Key("smooth-lighting")
     public boolean smoothLighting = true;
 
+    @Annotation.Comment("""
+        Factor on block light. Minecraft uses 1.4 plus a small flicker (the blockFactor of its lightmap).
+    """)
+    @Annotation.Key("block-light-factor")
+    public double blockLightFactor = 1.4;
+
+    @Annotation.Comment("""
+        How the brightness option bends the light colour. true: per colour channel (matches client screenshots best so far),
+        false: scaled by the largest channel like the lightmap shader reads, which keeps the hue.
+    """)
+    @Annotation.Key("light-gamma-per-channel")
+    public boolean lightGammaPerChannel = true;
+
+    @Annotation.Comment("""
+        Adds Minecraft's environmental fog (a faint haze that grows with the distance, read from the environment
+        attributes of the dimension) and measures the render distance fog cylindrically like the client does.
+    """)
+    @Annotation.Key("environmental-fog")
+    public boolean environmentalFog = true;
+
     @Annotation.Comment("Skip back-facing triangles. Disable only for debugging.")
     @Annotation.Key("backface-culling")
     public boolean backfaceCulling = true;
@@ -36,4 +56,10 @@ public class RenderConfig {
     """)
     @Annotation.Key("png-compression-level")
     public int pngCompressionLevel = 1;
+
+    @Annotation.Comment("""
+        Renders a synthetic scene when the server starts so that the Java JIT compiler has already optimized the
+        renderer. Without it the first screenshots after a start are several times slower.
+    """)
+    public boolean warmup = true;
 }

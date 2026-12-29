@@ -1,0 +1,19 @@
+{
+  "description": "Pillager outpost in a savanna biome.",
+  "commands": ["time set 1000"],
+  "request": {
+    "dimension": "minecraft:overworld",
+    "position": [-1348.5, 85.62, 1555.5],
+    "rotation": [49.0, 38.0],
+    "fov": 110.0,
+    "render_distance": 12,
+    "ssaa": 1,
+    "biome_blend": 5,
+    "brightness": 0.5,
+    "mipmap_levels": 4
+  },
+  "thresholds": {
+    "mae": 0.08,
+    "bad_pixels": 0.35
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "description": "Some sugar canes on the wall.",
+  "commands": ["time set 1000"],
+  "request": {
+    "dimension": "minecraft:overworld",
+    "position": [-1147.5, 65.62, 187.5],
+    "rotation": [-158.0, 17.0],
+    "fov": 110.0,
+    "render_distance": 12,
+    "ssaa": 1,
+    "biome_blend": 2,
+    "brightness": 0.5,
+    "mipmap_levels": 4
+  },
+  "thresholds": {
+    "mae": 0.08,
+    "bad_pixels": 0.35
+  }
+}
