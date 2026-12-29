@@ -188,7 +188,7 @@ Example response:
 
 Chunks that are not loaded are loaded on demand (see `chunks` in the config). Whatever cannot be loaded within the limits shows up as empty space.
 
-> If you want more methods or parameters for other purposes, please [open an issue](https://github.com/MinecraftPlayground/msmp-vision-mod/issues/new?template=new_method_or_parameter_suggestion.yml)
+> If you want more methods or parameters for other purposes, please [open an issue](https://github.com/minecraft-server-management/msmp-vision-mod/issues/new?template=new_method_or_parameter_suggestion.yml)
 
 
 ## License

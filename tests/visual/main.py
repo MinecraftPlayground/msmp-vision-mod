@@ -43,7 +43,7 @@ HERE = Path(__file__).resolve().parent
 
 MSMP_PORT = 25576
 RCON_PORT = 25575
-USER_AGENT = "msmp-vision-mod-ci (https://github.com/MinecraftPlayground/msmp-vision-mod)"
+USER_AGENT = "msmp-vision-mod-ci (https://github.com/minecraft-server-management/msmp-vision-mod)"
 
 # Everything else in the server directory is deleted before each run (world, logs, mods, ...).
 KEEP_IN_SERVER_DIR = {"libraries", "versions", ".fabric", "config"}
